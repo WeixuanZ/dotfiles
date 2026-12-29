@@ -157,6 +157,44 @@ shows what is connected.
 `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `XAI_API_KEY` in that shell if you
 want the subscriptions rather than API billing.
 
+## Private dotfiles
+
+Sensitive files live in [dotfiles-private](https://github.com/WeixuanZ/dotfiles-private).
+It is private, and it is not a submodule of this repo: a submodule would
+publish the private URL and every commit id in this history. The checkout
+sits next to this one (`../dotfiles-private`). `DOTFILES_PRIVATE_DIR`
+overrides that path, and `DOTFILES_PRIVATE_URL` overrides
+`git@github.com:WeixuanZ/dotfiles-private.git`.
+
+`mise run` stays offline. When the checkout is already there, the same
+linker runs a second time and a private path replaces the public file at
+that destination. Edits to a linked file are live, in either tree. A new or
+deleted private file needs another `mise run`, which also removes the
+symlink for a file that is gone.
+
+`mise run private` (part of `mise run init` and `mise run linux`) clones or
+fast-forwards first. It tries the SSH URL, then HTTPS, in batch mode, so a
+missing key cannot sit on a password prompt. No access just skips the repo.
+Set `DOTFILES_PRIVATE_URL` to try only one URL. `init` does this before
+Homebrew, so a private `install/Brewfile` or `install/Appfile` is appended
+to the public list. Those paths are not dotfiles, so they are not linked
+into `$HOME`.
+
+The layout is this repo's layout. Pi discovers skills and extensions by
+scanning the directory, and it follows symlinks, so a private skill does
+not need an entry in `settings.json`:
+
+```text
+misc/.pi/agent/skills/<name>/SKILL.md   -> ~/.pi/agent/skills/<name>/SKILL.md
+misc/.pi/agent/extensions/<name>.ts     -> ~/.pi/agent/extensions/<name>.ts
+```
+
+That sits beside the public pi config. A second `settings.json` would
+replace the public one outright, packages included, so don't add one to
+extend it. A root `.gitignore` would replace `~/.gitignore` (`core.excludesfile`);
+don't add one of those either. `examples/` in the private repo is
+documentation and is not linked.
+
 ## Layout
 
 Approach borrowed from [webpro/dotfiles](https://github.com/webpro/dotfiles)
