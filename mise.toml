@@ -79,7 +79,7 @@ description = "Install herdr, the pi integration, and the user service"
 run = "bash scripts/tasks.sh herdr"
 
 [tasks.pi]
-description = "Install pi and the Claude, Gemini, Grok, subagent, and herdr packages"
+description = "Install pi and share Claude Code skills, commands, MCP, and instructions"
 run = "bash scripts/tasks.sh pi"
 
 [tasks.claude]

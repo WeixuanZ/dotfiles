@@ -148,10 +148,29 @@ Nothing in this repo stores an API key.
 Inside a session, `/opus` switches to `claude-opus-5-5` and `/gemini` switches
 to Gemini 4. `/model` still lists everything those logins expose.
 
-MCP is built in. `~/.pi/agent/mcp.json` starts empty so no server is spawned
-until you add one. `pi mcp add <name> -- <command...>` writes that file;
-project servers go in `.pi/mcp.json` after the project is trusted. `/mcp`
-shows what is connected.
+MCP is built in. `~/.pi/agent/mcp.json` starts empty so a hand-written pi
+server is not spawned until you add one. `pi mcp add <name> -- <command...>`
+writes that file; project servers go in `.pi/mcp.json` after the project is
+trusted. `/mcp` shows what is connected. A name in either file wins over a
+Claude server of the same name.
+
+Claude Code is the source of truth for everything else. Do not copy a skill,
+command, agent, MCP server, or instruction into `~/.pi` to make pi see it.
+`misc/.pi/agent/extensions/claude-bridge.ts` reads Claude's files every time
+pi starts:
+
+| Claude location | What pi gets |
+| --- | --- |
+| `~/.claude/skills/`, `<project>/.claude/skills/`, enabled plugin `skills/` | skills, invoked with `/skill:name` |
+| `~/.claude/commands/`, `<project>/.claude/commands/`, enabled plugin `commands/` | prompt commands. `git/commit.md` is `/git--commit`. A plugin command is `/<plugin>--<name>`. |
+| `~/.claude/agents/`, `<project>/.claude/agents/`, enabled plugin `agents/` | symlinks in `~/.pi/agent/agents/` for `@tintinweb/pi-subagents`. A real file there is left alone. |
+| `mcpServers` in `~/.claude.json`, plus project `.mcp.json` servers Claude has approved (`enabledMcpjsonServers`) | pi MCP servers. SSE is skipped. Plugin servers are prefixed with the plugin name. |
+| `~/.claude/CLAUDE.md`, `<project>/.claude/CLAUDE.md`, `.claude/rules/` | instructions, unless pi has already loaded that same file |
+
+`CLAUDE_CONFIG_DIR` is honored. Files inside a project are read only after pi
+trusts that project. Hooks stay in Claude Code. `mise run pi` refreshes the
+user-level symlinks; starting pi (or `/reload`) refreshes the rest. Check
+what was found with `node scripts/lib/pi-claude-share.mjs` from a project.
 
 `mise run pi` installs pi and downloads the packages. Do not export
 `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `XAI_API_KEY` in that shell if you

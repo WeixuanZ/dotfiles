@@ -364,11 +364,18 @@ task_pi() {
   fi
   # settings.json already declares the packages. This downloads them.
   pi update --extensions
+  if command -v node >/dev/null 2>&1; then
+    # User-level symlinks only. pi's claude-bridge extension refreshes skills,
+    # commands, agents, MCP, and instructions from Claude's files on startup,
+    # including the trusted project.
+    node "$DOTFILES_DIR/scripts/lib/pi-claude-share.mjs" --sync \
+      || warn "could not link Claude Code commands and agents into pi"
+  fi
   if command -v herdr >/dev/null 2>&1; then
     herdr integration install pi || warn "herdr integration install pi failed"
   fi
   # shellcheck disable=SC2016
-  ok 'pi ready. Log in with `claude` once, then `/login antigravity` and `/login supergrok` inside pi.'
+  ok 'pi ready. Claude Code skills, commands, agents, MCP, and instructions are shared on startup. Log in with `claude` once, then `/login antigravity` and `/login supergrok` inside pi.'
 }
 
 # Claude Code with the claude-hud status line (context, usage, tools, agents).

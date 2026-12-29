@@ -62,7 +62,8 @@ for path in .gitconfig .zshrc .vimrc .tmux.conf .ssh/config \
   .config/herdr/config.toml .config/alacritty/alacritty.toml \
   .config/systemd/user/tmux.service .config/zed/settings.json .config/mise/config.toml \
   .config/zed/keymap.json .config/worktrunk/config.toml \
-  .local/bin/tmux-clipboard .local/bin/wt-sync-deps .pi/agent/settings.json; do
+  .local/bin/tmux-clipboard .local/bin/wt-sync-deps .pi/agent/settings.json \
+  .pi/agent/extensions/claude-bridge.ts; do
   check "link $path" test -L "$LINK_HOME/$path"
 done
 check "linked scripts stay executable" test -x "$LINK_HOME/.local/bin/tmux-clipboard"
@@ -167,6 +168,13 @@ claude plugin install claude-hud@claude-hud
 $setup" "$(hud)"
 printf 'claude-hud\nclaude-hud@claude-hud\n' >"$ch/listed"
 expect "claude-hud rerun only runs setup" $'claude plugin marketplace list\nclaude plugin list\n'"$setup" "$(hud)"
+
+# --- Claude Code definitions shared with pi --------------------------------
+if node --test "$ROOT/scripts/lib/pi-claude-share.test.mjs"; then
+  pass "pi shares Claude Code skills, commands, MCP, and instructions"
+else
+  flunk "pi shares Claude Code skills, commands, MCP, and instructions"
+fi
 
 # --- default editor --------------------------------------------------------
 python3 -I - "$ROOT/scripts" <<'PY' || fail=1
