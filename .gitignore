@@ -15,3 +15,8 @@ Thumbs.db
 
 # Claude Code per-project local settings
 **/.claude/settings.local.json
+
+# Seatbelt: the private checkout belongs beside this repo, not inside it.
+# A clone here must not be committable.
+/dotfiles-private/
+

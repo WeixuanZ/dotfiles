@@ -68,6 +68,102 @@ for path in .gitconfig .zshrc .vimrc .tmux.conf .ssh/config \
 done
 check "linked scripts stay executable" test -x "$LINK_HOME/.local/bin/tmux-clipboard"
 
+# --- private overlay -------------------------------------------------------
+# Same linker, second root. DOTFILES_PRIVATE_DIR keeps this off the network
+# and off the sibling path ../dotfiles-private.
+PRIV="$TMP/private"
+mkdir -p "$PRIV/misc/.pi/agent/skills/secret" "$PRIV/examples/pi-skill" "$PRIV/install"
+printf 'secret\n' >"$PRIV/misc/.pi/agent/skills/secret/SKILL.md"
+printf 'private tmux\n' >"$PRIV/misc/.tmux.conf"
+printf 'not a dotfile\n' >"$PRIV/README.md"
+printf 'not linked\n' >"$PRIV/examples/pi-skill/SKILL.md"
+printf 'brew "only-private"\n' >"$PRIV/install/Brewfile"
+git -C "$PRIV" init -q -b master
+git -C "$PRIV" add -A
+git -C "$PRIV" -c user.email=dotfiles@example.com -c user.name=dotfiles commit -qm test
+HOME="$LINK_HOME" DOTFILES_PRIVATE_DIR="$PRIV" bash "$ROOT/scripts/tasks.sh" link >/dev/null
+check "private skill linked" test -L "$LINK_HOME/.pi/agent/skills/secret/SKILL.md"
+expect "private skill target" "$PRIV/misc/.pi/agent/skills/secret/SKILL.md" \
+  "$(readlink "$LINK_HOME/.pi/agent/skills/secret/SKILL.md")"
+expect "private shadows tmux" "$PRIV/misc/.tmux.conf" "$(readlink "$LINK_HOME/.tmux.conf")"
+expect "public pi settings kept" "$ROOT/misc/.pi/agent/settings.json" \
+  "$(readlink "$LINK_HOME/.pi/agent/settings.json")"
+expect "public gitignore kept" "$ROOT/.gitignore" "$(readlink "$LINK_HOME/.gitignore")"
+check "private readme not linked" test ! -e "$LINK_HOME/README.md"
+check "private example skill not linked" test ! -e "$LINK_HOME/examples/pi-skill/SKILL.md"
+# shellcheck disable=SC1091
+(
+  # shellcheck disable=SC1091
+  source "$ROOT/scripts/tasks.sh"
+  DOTFILES_PRIVATE_DIR="$PRIV"
+  expect "private Brewfile appended" "$ROOT/install/Brewfile"$'\n'"$PRIV/install/Brewfile" \
+    "$(bundle_inputs install/Brewfile)"
+)
+rm "$PRIV/misc/.pi/agent/skills/secret/SKILL.md" "$PRIV/misc/.tmux.conf"
+git -C "$PRIV" add -A
+git -C "$PRIV" -c user.email=dotfiles@example.com -c user.name=dotfiles commit -qm remove
+HOME="$LINK_HOME" DOTFILES_PRIVATE_DIR="$PRIV" bash "$ROOT/scripts/tasks.sh" link >/dev/null
+check "removed private skill unlinked" test ! -e "$LINK_HOME/.pi/agent/skills/secret/SKILL.md"
+check "removed skill dir unlinked" test ! -d "$LINK_HOME/.pi/agent/skills/secret"
+expect "public tmux restored" "$ROOT/misc/.tmux.conf" "$(readlink "$LINK_HOME/.tmux.conf")"
+
+# No checkout and an unreachable URL: do not create the sibling, do not fail.
+iso="$TMP/iso"
+mkdir -p "$iso"
+git clone -q --local "$ROOT" "$iso/dotfiles"
+if HOME="$iso/home" DOTFILES_PRIVATE_URL="$TMP/no-such-repo" \
+    bash "$iso/dotfiles/scripts/tasks.sh" private >"$iso/out" 2>"$iso/err"; then
+  pass "unreachable private repo is not an error"
+else
+  flunk "unreachable private repo is not an error"
+fi
+check "unreachable private repo skipped" grep -q "no access" "$iso/out"
+check "unreachable private repo not cloned" test ! -e "$iso/dotfiles-private"
+
+if HOME="$TMP/home-missing" DOTFILES_PRIVATE_DIR="$TMP/missing-private" \
+    bash "$ROOT/scripts/tasks.sh" private >/dev/null 2>"$TMP/missing.err"; then
+  flunk "missing DOTFILES_PRIVATE_DIR should fail"
+else
+  pass "missing DOTFILES_PRIVATE_DIR fails"
+fi
+check "missing private dir explains itself" grep -q "not a git checkout" "$TMP/missing.err"
+
+# shellcheck disable=SC1091
+source "$ROOT/scripts/lib.sh"
+expect "slug ssh" "WeixuanZ/dotfiles-private" \
+  "$(repo_slug git@github.com:WeixuanZ/dotfiles-private.git)"
+expect "slug https" "WeixuanZ/dotfiles-private" \
+  "$(repo_slug https://github.com/WeixuanZ/dotfiles-private.git)"
+expect "slug ssh url" "WeixuanZ/dotfiles-private" \
+  "$(repo_slug ssh://git@github.com/WeixuanZ/dotfiles-private)"
+expect "default urls try ssh then https" \
+  $'git@github.com:WeixuanZ/dotfiles-private.git\nhttps://github.com/WeixuanZ/dotfiles-private.git' \
+  "$(DOTFILES_PRIVATE_URL= private_candidate_urls)"
+expect "url override is the only candidate" "https://example.test/only.git" \
+  "$(DOTFILES_PRIVATE_URL=https://example.test/only.git private_candidate_urls)"
+foreign="$TMP/slug-tree"
+mkdir -p "$foreign/dotfiles" "$foreign/dotfiles-private"
+git -C "$foreign/dotfiles-private" init -q
+git -C "$foreign/dotfiles-private" remote add origin git@github.com:other/not-dotfiles.git
+expect "foreign sibling skipped" "" \
+  "$(DOTFILES_DIR="$foreign/dotfiles" private_checkout 2>/dev/null)"
+git -C "$foreign/dotfiles-private" remote set-url origin https://github.com/WeixuanZ/dotfiles-private.git
+expect "https origin matches ssh default" "$foreign/dotfiles-private" \
+  "$(DOTFILES_DIR="$foreign/dotfiles" private_checkout 2>/dev/null)"
+# A non-repo sitting on the sibling path must not be deleted or cloned over.
+blocked="$TMP/blocked"
+mkdir -p "$blocked/dotfiles/scripts" "$blocked/dotfiles-private"
+git -C "$blocked/dotfiles" init -q
+cp "$ROOT/scripts/tasks.sh" "$ROOT/scripts/lib.sh" "$blocked/dotfiles/scripts/"
+if HOME="$blocked/home" DOTFILES_DIR="$blocked/dotfiles" \
+    bash "$blocked/dotfiles/scripts/tasks.sh" private >"$blocked/out" 2>"$blocked/err"; then
+  pass "non-repo sibling is not an error"
+else
+  flunk "non-repo sibling is not an error"
+fi
+check "non-repo sibling explains itself" grep -q "not a git checkout" "$blocked/err"
+check "non-repo sibling left in place" test -d "$blocked/dotfiles-private"
+
 # --- clipboard -------------------------------------------------------------
 fake="$TMP/fake-bin"
 mkdir -p "$fake"

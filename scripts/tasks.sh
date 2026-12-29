@@ -27,26 +27,93 @@ install_tailscale_daemon() {
   curl -fsSL https://tailscale.com/install.sh | sh || warn "Tailscale install script failed. See https://tailscale.com/download/linux"
 }
 
-task_link() {
-  local file rel top dest
-  git -C "$DOTFILES_DIR" ls-files | while IFS= read -r file; do
+# Destination in $HOME for one tracked path, or empty when the path is not a
+# dotfile. misc/.tmux.conf and zsh/.zshrc both qualify; README.md does not.
+# Only the file name counts outside misc/, so .github/workflows/ci.yml stays.
+link_dest() {
+  local file="$1" rel top
+  if [[ "$file" == misc/* ]]; then
+    rel="${file#misc/}"
+    top="${rel%%/*}"
+    if [[ "$top" == .* ]]; then
+      printf '%s\n' "$HOME/$rel"
+    fi
+  elif [[ "${file##*/}" == .* ]]; then
+    printf '%s\n' "$HOME/${file##*/}"
+  fi
+}
+
+# Link every dotfile in ROOT. When LISTED is set, append each destination.
+link_repo() {
+  local root="$1" listed="${2:-}" file dest
+  git -C "$root" ls-files | while IFS= read -r file; do
     [[ -z "$file" ]] && continue
-    dest=""
-    if [[ "$file" == misc/* ]]; then
-      rel="${file#misc/}"
-      top="${rel%%/*}"
-      # misc/.tmux.conf, misc/.config/..., misc/.local/bin/..., misc/.pi/...
-      [[ "$top" == .* ]] || continue
-      dest="$HOME/$rel"
-    elif [[ "${file##*/}" == .* ]]; then
-      # .gitconfig -> ~/.gitconfig, zsh/.zshrc -> ~/.zshrc. Only the file
-      # name counts, so repo metadata such as .github/workflows/ci.yml stays.
-      dest="$HOME/${file##*/}"
-    else
+    dest="$(link_dest "$file")"
+    [[ -n "$dest" ]] || continue
+    create_symlink "$root/$file" "$dest"
+    if [[ -n "$listed" ]]; then
+      printf '%s\n' "$dest" >>"$listed"
+    fi
+  done
+}
+
+private_manifest() {
+  printf '%s\n' "$HOME/.local/state/dotfiles/private-manifest"
+}
+
+# Drop symlinks from a previous private link whose files are gone. Only a
+# symlink that still points into the private checkout is removed, so a public
+# file that has taken the path back is left alone.
+prune_private_links() {
+  local root="$1" listed="$2" manifest dest target dir
+  manifest="$(private_manifest)"
+  [[ -f "$manifest" ]] || return 0
+  while IFS= read -r dest || [[ -n "${dest:-}" ]]; do
+    [[ -z "$dest" ]] && continue
+    if grep -qxF -e "$dest" "$listed"; then
       continue
     fi
-    create_symlink "$DOTFILES_DIR/$file" "$dest"
-  done
+    [[ -L "$dest" ]] || continue
+    target="$(readlink "$dest")"
+    [[ "$target" == "$root/"* ]] || continue
+    rm -f "$dest"
+    dir="$dest"
+    while true; do
+      dir="$(dirname "$dir")"
+      [[ "$dir" == "$HOME" || "$dir" == "/" ]] && break
+      rmdir "$dir" 2>/dev/null || break
+    done
+  done <"$manifest"
+}
+
+save_private_manifest() {
+  local listed="$1" manifest
+  manifest="$(private_manifest)"
+  mkdir -p "$(dirname "$manifest")"
+  cp "$listed" "$manifest"
+}
+
+# Private wins on the same path. Tasks that link a public file themselves
+# (zsh, vim, ssh) call this again afterwards.
+apply_private_overlay() {
+  local dir listed
+  dir="$(private_checkout)"
+  [[ -n "$dir" ]] || return 0
+  listed="$(mktemp)"
+  link_repo "$dir" "$listed"
+  prune_private_links "$dir" "$listed"
+  save_private_manifest "$listed"
+  rm -f "$listed"
+}
+
+task_link() {
+  local dir
+  link_repo "$DOTFILES_DIR"
+  dir="$(private_checkout)"
+  if [[ -n "$dir" ]]; then
+    apply_private_overlay
+    ok "linked private dotfiles from $dir"
+  fi
   ok "linked dotfiles into $HOME"
 }
 
@@ -70,21 +137,56 @@ task_tools() {
 
 task_brew_packages() {
   task_brew
-  brew bundle --file "$DOTFILES_DIR/install/Brewfile"
+  local all
+  all="$(mktemp)"
+  cat_bundles "$all" install/Brewfile
+  brew bundle --file "$all"
+  rm -f "$all"
 }
 
 task_apps() {
   is-macos || die "Not macOS"
   task_brew
-  brew bundle --file "$DOTFILES_DIR/install/Appfile"
+  local all
+  all="$(mktemp)"
+  cat_bundles "$all" install/Appfile
+  brew bundle --file "$all"
+  rm -f "$all"
+}
+
+# Public list, then the private list when that checkout has the same path.
+bundle_inputs() {
+  local rel="$1" dir
+  if [[ -f "$DOTFILES_DIR/$rel" ]]; then
+    printf '%s\n' "$DOTFILES_DIR/$rel"
+  fi
+  dir="$(private_checkout)"
+  if [[ -n "$dir" && -f "$dir/$rel" ]]; then
+    printf '%s\n' "$dir/$rel"
+  fi
+}
+
+cat_bundles() {
+  local dest="$1" rel="$2" src
+  : >"$dest"
+  while IFS= read -r src; do
+    [[ -n "$src" ]] || continue
+    cat "$src" >>"$dest"
+    printf '\n' >>"$dest"
+  done < <(bundle_inputs "$rel")
 }
 
 # The lists are curated by hand. This shows how this machine differs from them.
 task_brew_check() {
-  local all
+  local all apps
   all="$(mktemp)"
-  cat "$DOTFILES_DIR/install/Brewfile" >"$all"
-  is-macos && cat "$DOTFILES_DIR/install/Appfile" >>"$all"
+  cat_bundles "$all" install/Brewfile
+  if is-macos; then
+    apps="$(mktemp)"
+    cat_bundles "$apps" install/Appfile
+    cat "$apps" >>"$all"
+    rm -f "$apps"
+  fi
   info "Listed but not installed:"
   brew bundle check --verbose --no-upgrade --file "$all" || true
   info "Installed but not listed (add them, or remove with --force):"
@@ -152,6 +254,9 @@ task_zsh() {
       echo "$zsh_path" | sudo tee -a /etc/shells >/dev/null
     fi
   fi
+  # task_link already ran; this symlink would otherwise put the public
+  # .zshrc back on top of a private one.
+  apply_private_overlay
 }
 
 task_vim() {
@@ -169,6 +274,7 @@ task_vim() {
     mkdir -p "$HOME/.vim/${filename%/*}"
     create_symlink "$DOTFILES_DIR/$file" "$HOME/.vim/$filename"
   done
+  apply_private_overlay
 }
 
 task_vim_ycm() {
@@ -351,6 +457,7 @@ task_ssh() {
       warn "Tailscale SSH was not turned off. Log in with 'sudo tailscale up', then re-run. Do not enable Tailscale SSH."
     fi
   fi
+  apply_private_overlay
   ok "SSH is public-key only. Use system ssh, for example: ssh host.tailnet.ts.net"
 }
 
@@ -397,6 +504,51 @@ task_claude() {
   ok "claude-hud is the Claude Code status line. Customize with /claude-hud:configure"
 }
 
+# Clone or fast-forward the private repo when this machine can see it, then
+# link. No access is not an error: a prompt or a missing key skips the repo.
+update_private() {
+  local dir="$1"
+  if ! git -C "$dir" remote get-url origin >/dev/null 2>&1; then
+    return 0
+  fi
+  if ! with_git_ssh git -C "$dir" pull --ff-only --quiet; then
+    warn "private dotfiles: could not fast-forward $dir; linking what is checked out"
+  fi
+}
+
+sync_private() {
+  local url dest dir
+  if [[ -n "${DOTFILES_PRIVATE_DIR:-}" ]]; then
+    private_checkout strict >/dev/null
+    update_private "$(private_checkout)"
+    return 0
+  fi
+  dest="$(private_default_dest)"
+  if [[ -e "$dest" ]]; then
+    dir="$(private_checkout)"
+    if [[ -n "$dir" ]]; then
+      update_private "$dir"
+    elif [[ ! -d "$dest/.git" && ! -f "$dest/.git" ]]; then
+      warn "private dotfiles: $dest exists and is not a git checkout; not touching it"
+    fi
+    return 0
+  fi
+  while IFS= read -r url; do
+    [[ -n "$url" ]] || continue
+    if with_git_ssh git ls-remote --exit-code "$url" HEAD >/dev/null 2>&1; then
+      info "Cloning private dotfiles"
+      with_git_ssh git clone --quiet "$url" "$dest"
+      return 0
+    fi
+  done < <(private_candidate_urls)
+  info "private dotfiles: no access to $(private_url); skipping"
+}
+
+task_private() {
+  sync_private
+  task_link
+}
+
 usage() {
   cat <<'EOF'
 usage: scripts/tasks.sh <task>
@@ -409,6 +561,7 @@ main() {
   local cmd="${1:-}"
   case "$cmd" in
     link) task_link ;;
+    private) task_private ;;
     brew) task_brew ;;
     brew-check) task_brew_check ;;
     tools) task_tools ;;

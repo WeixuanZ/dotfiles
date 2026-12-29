@@ -5,9 +5,13 @@
 #   install/Appfile                 macOS apps (casks and App Store)
 
 [tasks.link]
-description = "Link all tracked dotfiles into $HOME"
+description = "Link tracked dotfiles into $HOME, then private ones if that repo is checked out"
 alias = "default"
 run = "bash scripts/tasks.sh link"
+
+[tasks.private]
+description = "Clone or update private dotfiles when this machine has access, then link"
+run = "bash scripts/tasks.sh private"
 
 [tasks.tools]
 description = "Install the dev tools in ~/.config/mise/config.toml, and Tailscale"
@@ -35,7 +39,7 @@ run = "bash scripts/tasks.sh brew-check"
 [tasks.init]
 description = "Install dev tools, Homebrew packages, and SSH"
 alias = ["install", "packages"]
-depends = ["tools", "brew-packages", "ssh"]
+depends = ["tools", "private", "brew-packages", "ssh"]
 run = "true"
 
 [tasks.editor]
@@ -92,9 +96,9 @@ run = "bash scripts/tasks.sh ssh"
 
 [tasks.linux]
 description = "Link configs and set up zsh, tmux, Alacritty, herdr, pi, and SSH"
-depends = ["link", "zsh", "tmux", "alacritty", "herdr", "pi", "ssh"]
+depends = ["link", "private", "zsh", "tmux", "alacritty", "herdr", "pi", "ssh"]
 run = "true"
 
 [tasks.test]
-description = "Check configs, the linker, tmux, clipboard, and herdr"
+description = "Check configs, the linker, the private overlay, tmux, clipboard, and herdr"
 run = "bash scripts/test-dotfiles.sh"
